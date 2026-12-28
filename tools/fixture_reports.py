@@ -4,10 +4,11 @@ from collections import Counter
 from pathlib import Path
 import subprocess
 import json
+import os
 from fixture_cases import engine, cases
 
 p = argparse.ArgumentParser()
-p.add_argument("--exe", type=Path, default=engine/"target/mobile/diff-everything.exe")
+p.add_argument("--exe", type=Path, default=engine/"target/mobile"/("diff-everything.exe" if os.name=="nt" else "diff-everything"))
 args = p.parse_args()
 folder = engine.parent/"work/fixture-reports"
 folder.mkdir(parents=True, exist_ok=True)

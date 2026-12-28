@@ -36,7 +36,7 @@ def metadata():
         member = tomllib.loads((ENGINE / item / "Cargo.toml").read_text(encoding="utf8"))["package"]
         versions = [p["version"] for p in lock if p["name"] == member["name"] and "source" not in p]
         require(versions == [pin["version"]], f"Stale Cargo.lock entry for {item}")
-    require((ENGINE/"port/Cargo.lock").read_bytes() == (ENGINE/"Cargo.lock").read_bytes(),
+    require((ENGINE/"port/Cargo.lock").read_text(encoding="utf8")== (ENGINE/"Cargo.lock").read_text(encoding="utf8"),
             "Android lock changed. Run tools/sync_engine.py first.")
     return pin
 

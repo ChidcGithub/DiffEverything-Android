@@ -1,5 +1,6 @@
 """GitHub Actions release planning, isolated signing and publication."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -110,9 +111,13 @@ def publish():
         raise SystemExit("Incomplete release artifact")
     if assets[-1].read_text().strip() != (ROOT/"signer-sha256.txt").read_text().strip():
         raise SystemExit("Unexpected public release certificate")
+    manifest={path.name:hashlib.sha256(path.read_bytes()).hexdigest() for path in assets[:3]}
+    lines=assets[-2].read_text(encoding="ascii").splitlines()
+    if len(lines)!=3 or sorted(lines)!=sorted(f"{digest}  {name}" for name,digest in manifest.items()):
+        raise SystemExit("Release APKs do not match the signed build's checksums")
     run("git","config","user.name","github-actions[bot]")
     run("git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com")
-    run("git","fetch","origin","main","--tags")
+    run("git","fetch","origin","refs/heads/main:refs/remotes/origin/main","--tags")
     head = read("git","rev-parse","HEAD")
     main = read("git","rev-parse","origin/main")
     if mode=="tag":
@@ -121,18 +126,26 @@ def publish():
         # An explicit release tag may point at a previous main commit. Only update
         # version.txt on the tip, without moving the tag or rolling back other files.
         run("git","merge-base","--is-ancestor",head,main)
-        run("git","switch","--detach",main)
+        built_engine=pin()
+        if built_engine!=json.loads(read("git","show","HEAD:engine/upstream.json")):
+            raise SystemExit("The release tag and the built engine differ")
         latest=read("git","show","origin/main:version.txt")
         if code(latest)>code(version):
             raise SystemExit("A newer Android release was already committed")
-        VERSION_FILE.write_text(version+"\n",encoding="utf8",newline="\n")
-        files=["version.txt"]
+        files=[]
+        if latest!=version:
+            # Replace only the generated version override before switching.
+            VERSION_FILE.write_bytes(subprocess.check_output(["git","show","HEAD:version.txt"],cwd=ROOT))
+            run("git","switch","--detach",main)
+            VERSION_FILE.write_text(version+"\n",encoding="utf8",newline="\n")
+            files=["version.txt"]
     else:
         if head!=main:
             raise SystemExit("main advanced during this build. Re-run sync against the new tip.")
         files=STATE
-    run("git","add","--",*files)
-    edits = bool(read("git","diff","--cached","--name-only"))
+    if files:
+        run("git","add","--",*files)
+    edits = bool(files and read("git","diff","--cached","--name-only","--",*files))
     if edits:
         run("git","commit","-m",f"Release Android {version} with DiffEverything {pin()['version']}","--",*files)
     if mode=="tag":
@@ -157,6 +170,12 @@ def publish():
     if not any(r["tagName"]==tag and r["isDraft"] for r in docs):
         run("gh","release","create",tag,"--repo",REPO,"--verify-tag","--draft","--title",title,"--notes-file",notes_path)
     run("gh","release","upload",tag,"--repo",REPO,*assets,"--clobber")
+    uploaded=json.loads(read("gh","release","view",tag,"--repo",REPO,"--json","assets"))["assets"]
+    if {item["name"]:item["size"] for item in uploaded}!={path.name:path.stat().st_size for path in assets}:
+        raise SystemExit("Draft assets are incomplete. Re-run the workflow for the existing tag.")
+    for item in uploaded:
+        if item["name"] in manifest and item.get("digest") and item["digest"]!="sha256:"+manifest[item["name"]]:
+            raise SystemExit("GitHub reported a different artifact checksum")
     run("gh","release","edit",tag,"--repo",REPO,"--draft=false","--latest","--title",title,"--notes-file",notes_path)
 
 if __name__=="__main__":

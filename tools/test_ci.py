@@ -1,6 +1,8 @@
 """Offline tests for the CI planner. The test suite does not read a signing key."""
 import json
 import os
+import hashlib
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -39,7 +41,7 @@ class VersionTests(unittest.TestCase):
     def test_plan_skip_or_release(self):
         source=ci.pin()["source"]
         tree={"tree":[{"path":k,"sha":v} for k,v in source.items()]}
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"GITHUB_REF":"refs/heads/main","RELEASE_MODE":"sync","GITHUB_OUTPUT":""}), \
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os,"environ",dict(os.environ,GITHUB_REF="refs/heads/main",RELEASE_MODE="sync",GITHUB_OUTPUT="")), \
                 patch.object(ci,"VERSION_FILE",Path(tmp)/"version.txt"), patch.object(ci,"read",return_value=json.dumps(tree)), \
                 patch.object(ci,"output") as output, patch.object(ci,"releases",return_value=[]), patch.object(ci,"run") as run:
             ci.plan()
@@ -53,6 +55,106 @@ class VersionTests(unittest.TestCase):
             output.assert_any_call("build","true")
             output.assert_any_call("tag","v"+bump(ci.current()))
             self.assertEqual(ci.VERSION_FILE.read_text().strip(),bump(ci.current()))
+
+class PublicationTests(unittest.TestCase):
+    """Use real local Git branches and tags. No GitHub write operations."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "clone"
+        self.root.mkdir()
+        self.bare = self.root.parent / "remote.git"
+        self.state = self.root / "engine/upstream.json"
+        self.version = self.root / "version.txt"
+        self.dist = self.root / "dist"
+        self.dist.mkdir()
+        (self.root / "engine/port").mkdir(parents=True)
+        self.state.write_bytes(ci.PIN.read_bytes())
+        (self.root / "engine/port/Cargo.lock").write_text("fixture\n")
+        self.version.write_text("1.0.2\n")
+        (self.root/"signer-sha256.txt").write_text("fixture-cert\n")
+        self.git("init","-q","-b","main")
+        self.git("config","user.name","Test")
+        self.git("config","user.email","fixture@example.test")
+        self.git("config","commit.gpgsign","false")
+        self.git("config","tag.gpgsign","false")
+        self.git("config","core.autocrlf","false")
+        self.git("add","--",*ci.STATE)
+        self.git("commit","-qm","Fixture")
+        self.git("init","-q","--bare",str(self.bare))
+        self.git("remote","add","origin",str(self.bare))
+        self.git("push","-qu","origin","main")
+        self.git("switch","-q","--detach")
+        self.actions=[]
+        self.draft=False
+        self.incomplete=False
+        read,run=ci.read,ci.run
+        def local_run(*args,**kwargs):
+            if args[0]=="git":
+                return run(*args,**kwargs)
+            self.assertEqual(("gh","release"),args[:2])
+            self.actions.append(args[2])
+        def local_read(*args):
+            if args[0]=="git":
+                return read(*args)
+            self.assertEqual(("gh","release","view"),args[:3])
+            return json.dumps({"assets":[] if self.incomplete else [
+                {"name":p.name,"size":p.stat().st_size,"digest":"sha256:"+hashlib.sha256(p.read_bytes()).hexdigest()}
+                for p in self.dist.iterdir() if p.suffix in (".apk",".txt")]})
+        for name,value in dict(ROOT=self.root,PIN=self.state,VERSION_FILE=self.version,
+                               current=lambda:self.version.read_text().strip(),
+                               run=local_run,read=local_read,
+                               releases=lambda:[{"tagName":"v1.0.3","isDraft":True}] if self.draft else []).items():
+            item=patch.object(ci,name,value)
+            item.start()
+            self.addCleanup(item.stop)
+        self.version.write_text("1.0.3\n")
+        (self.dist/"certificate-sha256.txt").write_text("fixture-cert\n")
+        lines=[]
+        for abi in ("arm64-v8a","x86_64","universal"):
+            f=self.dist/f"DiffEverything-1.0.3-{abi}.apk"
+            f.write_bytes(abi.encode())
+            lines.append(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name)
+        (self.dist/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n")
+
+    def git(self,*args):
+        return subprocess.check_output(["git",*args],cwd=self.root).decode().strip()
+
+    def publish(self,mode):
+        with patch.object(os,"environ",dict(os.environ,RELEASE_MODE=mode,RELEASE_TAG="v1.0.3")):
+            ci.publish()
+
+    def test_auto_sync_commits_pin_version_and_tag_together(self):
+        data=ci.pin()
+        data["revision"]="1"*40
+        self.state.write_text(json.dumps(data)+"\n")
+        self.publish("sync")
+        self.assertEqual(self.git("rev-parse","origin/main"),self.git("rev-parse","v1.0.3"))
+        self.assertEqual(self.git("show","v1.0.3:version.txt"),"1.0.3")
+        self.assertEqual(json.loads(self.git("show","v1.0.3:engine/upstream.json")),data)
+        self.assertEqual(self.actions,["create","upload","edit"])
+
+    def test_tag_does_not_move_and_draft_can_resume(self):
+        self.git("tag","v1.0.3","HEAD")
+        self.git("push","-q","origin","refs/tags/v1.0.3")
+        original=self.git("rev-parse","v1.0.3")
+        self.incomplete=True
+        self.assertRaises(SystemExit,self.publish,"tag")
+        self.assertEqual(self.actions,["create","upload"])
+        self.git("switch","--detach",original)
+        self.version.write_text("1.0.3\n")
+        self.draft=True
+        self.incomplete=False
+        self.publish("tag")
+        self.assertEqual(self.git("rev-parse","v1.0.3"),original)
+        self.assertEqual(self.git("show","origin/main:version.txt"),"1.0.3")
+        self.assertEqual(self.actions,["create","upload","upload","edit"])
+
+    def test_corrupt_assets_never_publish(self):
+        (self.dist/"DiffEverything-1.0.3-universal.apk").write_bytes(b"bad")
+        self.assertRaises(SystemExit,self.publish,"bump")
+        self.assertEqual(self.actions,[])
+        self.assertEqual(self.git("show","origin/main:version.txt"),"1.0.2")
 
 if __name__=="__main__":
     unittest.main()

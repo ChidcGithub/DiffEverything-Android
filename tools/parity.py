@@ -1,6 +1,7 @@
 """Compare Android CLI and host CLI on pairs from the upstream corpus. Requires a test emulator."""
 import argparse
 import json
+import os
 import subprocess
 from pathlib import Path
 import shlex
@@ -10,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 engine = root/"engine"
 parser=argparse.ArgumentParser()
 parser.add_argument('--serial',default="emulator-5576")
-parser.add_argument('--exe',default=str(engine/"target/mobile/diff-everything.exe"))
+parser.add_argument('--exe',default=str(engine/"target/mobile"/("diff-everything.exe" if os.name=="nt" else "diff-everything")))
 parser.add_argument('--abi',default='x86_64',choices=['x86_64','arm64-v8a'])
 opts=parser.parse_args()
 assert opts.serial.startswith("emulator-")
