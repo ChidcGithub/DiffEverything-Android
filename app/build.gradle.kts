@@ -74,6 +74,15 @@ val verifyNativeEngine by tasks.registering(Exec::class) {
 tasks.matching { it.name == "mergeReleaseJniLibFolders" || it.name == "mergeDebugJniLibFolders" }
     .configureEach { dependsOn(verifyNativeEngine) }
 
+// ReportCompatibilityTest reads these generated desktop reports. Keep an empty
+// checkout (quick checks) and a populated release corpus in separate cache entries.
+val desktopReports = rootProject.fileTree("work/fixture-reports") {
+    include("index.txt", "*.json")
+}
+tasks.withType<Test>().configureEach {
+    inputs.files(desktopReports).withPropertyName("desktopReports").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
