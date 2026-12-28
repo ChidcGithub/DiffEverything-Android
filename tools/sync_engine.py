@@ -117,7 +117,9 @@ def main():
                     backup=Path(tempfile.mkdtemp(prefix="previous-engine-",dir=WORK))
                     require(dest.resolve().parent==ENGINE.resolve(),f"Unexpected path {dest}")
                     dest.rename(backup/name)
-                (stage/name).rename(dest)
+                # A scanner may hold handles on the just-extracted Android fixtures
+                # on Windows. Copy into the new tree instead of renaming across it.
+                shutil.copytree(stage/name,dest)
             for name in FILES:
                 write_if_changed(stage/name,ENGINE/name)
             assets=ROOT/"app/src/main/assets/licenses"
