@@ -139,10 +139,46 @@ jobs:
           compression-level: 3
           retention-days: 7
 
+  reports:
+    name: Generate reports with the matching desktop engine
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: version-state
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            engine/target
+          key: reports-1.100.1-${{ hashFiles('engine/port/**') }}
+          restore-keys: reports-1.100.1-
+      - name: Compare upstream samples with the desktop CLI
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.100.1
+          python3 tools/sync_engine.py
+          python3 tools/check_engine.py --sources-only
+          cargo build --manifest-path engine/Cargo.toml --locked -p diff-cli --profile mobile --features full
+          python3 tools/fixture_reports.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-reports
+          path: work/fixture-reports/
+          if-no-files-found: error
+          retention-days: 3
+
   package:
     name: JVM tests and unsigned APKs
     runs-on: ubuntu-24.04
-    needs: [plan, native]
+    needs: [plan, native, reports]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -156,6 +192,10 @@ jobs:
           pattern: native-*
           merge-multiple: true
           path: app/src/main/jniLibs/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: desktop-reports
+          path: work/fixture-reports/
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -172,8 +212,17 @@ jobs:
           python3 tools/check_engine.py
       - name: Build universal and split APKs with R8
         run: |
+          test -s work/fixture-reports/index.txt
           ./gradlew --no-daemon --max-workers=3 -Dorg.gradle.jvmargs="-Xmx3456m -Dfile.encoding=UTF-8" \
             -Pkotlin.compiler.execution.strategy=in-process -PsplitApks :app:testDebugUnitTest :app:assembleRelease
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          files = list(pathlib.Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          suites = [ET.parse(f).getroot() for f in files]
+          assert suites and any(s.get("name","").endswith(".ReportCompatibilityTest") for s in suites)
+          assert all(s.get("skipped") == "0" for s in suites), "A release test was skipped"
+          print(sum(int(s.get("tests")) for s in suites), "JVM tests passed with the pinned desktop report corpus")
+          PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: unsigned-apks
