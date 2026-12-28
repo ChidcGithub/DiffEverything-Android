@@ -1,0 +1,194 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -60,3 +60,9 @@
+ lto = "thin"
+ codegen-units = 4
+ strip = "symbols"
++
++[profile.mobile]
++inherits = "release"
++opt-level = 2
++lto = false
++codegen-units = 16
+--- a/crates/diff-cli/Cargo.toml
++++ b/crates/diff-cli/Cargo.toml
+@@ -100,6 +100,10 @@
+ tempfile.workspace = true
+ tiny_http = "0.12.0"
+ 
++[target.'cfg(target_os = "android")'.dependencies]
++git2 = { version = "0.22", features = ["vendored-libgit2", "https", "ssh"] }
++chrono = { version = "0.4", default-features = false, features = ["std"] }
++
+ [[test]]
+ name = "cli_tests"
+ path = "tests/cli.rs"
+--- a/crates/diff-cli/build.rs
++++ b/crates/diff-cli/build.rs
+@@ -32,6 +32,7 @@
+     println!("cargo:rerun-if-changed=../../.git/HEAD");
+     println!("cargo:rerun-if-changed=../../.git/refs/heads");
+     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
++    println!("cargo:rerun-if-env-changed=DE_ANDROID_UPSTREAM_REVISION");
+ 
+     // Reproducible builds can pin the timestamp with SOURCE_DATE_EPOCH.
+     let seconds = std::env::var("SOURCE_DATE_EPOCH")
+@@ -69,5 +70,9 @@
+         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+         .filter(|commit| !commit.is_empty())
+         .unwrap_or_else(|| "unknown".to_string());
++    let commit = std::env::var("DE_ANDROID_UPSTREAM_REVISION")
++        .ok()
++        .filter(|s| s.len() == 12 && s.chars().all(|c| c.is_ascii_hexdigit()))
++        .unwrap_or(commit);
+     println!("cargo:rustc-env=BUILD_COMMIT={commit}");
+ }
+--- a/crates/diff-cli/src/link.rs
++++ b/crates/diff-cli/src/link.rs
+@@ -5,6 +5,7 @@
+     ArtifactInfo, DiffBody, DiffNode, DiffReport, DiffStatus, FileKind, Summary,
+ };
+ use diff_core::progress::ProgressHandle;
++#[cfg(not(target_os = "android"))]
+ use serde_json::{Map, Value, json};
+ #[cfg(all(windows, feature = "linked-input"))]
+ use sha2::{Digest, Sha256};
+@@ -560,6 +561,10 @@
+     }
+ }
+ 
++#[cfg(target_os = "android")]
++pub use crate::mobile::{prepare_repository, history_value};
++
++#[cfg(not(target_os = "android"))]
+ pub fn prepare_repository(
+     spec: &str,
+     destination: &Path,
+@@ -634,6 +639,7 @@
+     Ok(destination.to_path_buf())
+ }
+ 
++#[cfg(not(target_os = "android"))]
+ pub fn history_value(repo: &Path) -> Result<Value> {
+     let refs_text = git_output(repo, &["show-ref"]).unwrap_or_default();
+     let mut refs = Map::new();
+@@ -764,6 +770,7 @@
+     Ok(report)
+ }
+ 
++#[cfg(not(target_os = "android"))]
+ fn git_output(repo: &Path, args: &[&str]) -> Result<String> {
+     let output = Command::new("git")
+         .arg("-C")
+--- a/crates/diff-cli/src/main.rs
++++ b/crates/diff-cli/src/main.rs
+@@ -19,6 +19,8 @@
+ mod error_report;
+ mod greeting;
+ mod link;
++#[cfg(target_os = "android")]
++mod mobile;
+ mod remote;
+ mod support;
+ mod tui;
+@@ -1157,8 +1159,8 @@
+     let remote_temp = tempfile::TempDir::new()
+         .context("failed to create temporary directory for remote inputs")?;
+     let remote_auth = remote::RemoteAuth {
+-        user: cli.remote_user.clone(),
+-        password: cli.remote_password.clone(),
++        user: cli.remote_user.clone().or_else(|| mobile_auth("DE_USER")),
++        password: cli.remote_password.clone().or_else(|| mobile_auth("DE_PASSWORD")),
+         sftp_known_hosts: cli.sftp_known_hosts.clone(),
+     };
+     let download = link::DownloadConfig {
+@@ -1716,6 +1718,10 @@
+                 .push("content filter applied; summary reflects the full comparison".to_string());
+         }
+     }
++    // Only the Android frontend sets this. Render unified first so concise
++    // display never removes the unchanged lines inside a patch hunk.
++    #[cfg(target_os = "android")]
++    let exports = mobile::prepare_exports(&mut report)?;
+     if let DetailMode::Concise(limit) = cli.detail {
+         // Concise mode drops equal lines between changes, which makes unified
+         // hunk ranges non-contiguous. Unified output is a patch format, so it
+@@ -1772,6 +1778,10 @@
+         show_verdict,
+         rich,
+     };
++    #[cfg(target_os = "android")]
++    if let Some(path) = exports {
++        mobile::write_exports(&path, &report, &render_options)?;
++    }
+ 
+     if cli.format == Format::Tui
+         && !cli.summary_only
+@@ -1808,6 +1818,10 @@
+     };
+     emit(&rendered, &cli.output)?;
+     Ok(exit_code(&report))
++}
++
++fn mobile_auth(key: &str) -> Option<String> {
++    cfg!(target_os = "android").then(|| std::env::var(key).ok()).flatten()
+ }
+ 
+ fn exit_code(report: &DiffReport) -> i32 {
+--- a/crates/diff-core/src/ocr.rs
++++ b/crates/diff-core/src/ocr.rs
+@@ -59,6 +59,27 @@
+ 
+ pub fn ocr_image_bytes(bytes: &[u8], options: &OcrOptions) -> Result<String> {
+     let language = validate_ocr_options(options)?;
++
++    // Our small Tesseract runner accepts raw grayscale data. Decode with
++    // exactly the same image codecs as the comparison engine.
++    #[cfg(target_os = "android")]
++    let gray;
++    #[cfg(target_os = "android")]
++    let bytes = if std::env::var_os("DE_OCR_GRAY").is_some() {
++        let source = image::load_from_memory(bytes)
++            .map_err(|e| DiffError::Invalid(format!("image decode for OCR: {e}")))?;
++        let mut img = source.to_luma_alpha8();
++        for p in img.pixels_mut() {
++            let alpha = p[1] as u32;
++            p[0] = ((p[0] as u32 * alpha + 255 * (255 - alpha)) / 255) as u8;
++        }
++        let mut data = Vec::with_capacity(img.width() as usize * img.height() as usize + 8);
++        data.extend_from_slice(&img.width().to_le_bytes());
++        data.extend_from_slice(&img.height().to_le_bytes());
++        data.extend(img.pixels().map(|p| p[0]));
++        gray = data;
++        gray.as_slice()
++    } else { bytes };
+ 
+     let mut command = Command::new(&options.tesseract);
+     command
+--- a/crates/diff-core/src/pdf_visual.rs
++++ b/crates/diff-core/src/pdf_visual.rs
+@@ -281,6 +281,24 @@
+     validate_render_limits(dpi, max_pages)?;
+     fs::create_dir_all(output_dir)?;
+     remove_stale_rendered_pages(output_dir)?;
++    // The Android framework's PdfRenderer has rasterized the selected inputs
++    // in the isolated run directory. Keep all original diff and report code.
++    #[cfg(target_os = "android")]
++    if std::env::var_os("DE_PDF_RENDERER").is_some() {
++        let source = pdf.with_added_extension("pages");
++        let count = fs::read_to_string(source.join("count"))?
++            .trim().parse::<usize>().map_err(|_| DiffError::Invalid("invalid page count".into()))?;
++        let mut pages = Vec::new();
++        for n in 1..=count.min(max_pages) {
++            let file = format!("page-{n}.png");
++            let path = output_dir.join(&file);
++            if fs::hard_link(source.join(&file), &path).is_err() {
++                fs::copy(source.join(&file), &path)?;
++            }
++            pages.push(path);
++        }
++        return Ok(pages);
++    }
+     let prefix = output_dir.join("page");
+     // `--no-limits` represents the page cap as usize::MAX, which overflows
+     // pdftoppm's integer `-l` option. Clamp to the largest supported page.

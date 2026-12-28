@@ -1,0 +1,10 @@
+* text=auto eol=lf
+app/src/main/assets/licenses/*.txt whitespace=-blank-at-eol,-blank-at-eof
+*.bat text eol=crlf
+*.jar binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.pdf binary
+*.traineddata binary
+*.patch text eol=lf whitespace=-blank-at-eol

@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">DiffEverything</string>
+    <string name="shortcut_apps">对比应用</string>
+    <string name="shortcut_text">对比文本</string>
+    <string name="shortcut_snapshot">创建快照</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/launch</item>
+        <item name="android:colorAccent">#00699E</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+    <color name="launch">#F5FAFF</color>
+    <color name="ic_launcher_background">#005B88</color>
+</resources>

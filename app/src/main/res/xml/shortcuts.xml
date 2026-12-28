@@ -1,0 +1,11 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="apps" android:enabled="true" android:icon="@drawable/shortcut_apps" android:shortcutShortLabel="@string/shortcut_apps">
+        <intent android:action="io.github.chidc.diffeverything.APPS" android:targetPackage="io.github.chidc.diffeverything" android:targetClass="io.github.chidc.diffeverything.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="snapshot" android:enabled="true" android:icon="@drawable/shortcut_layers" android:shortcutShortLabel="@string/shortcut_snapshot">
+        <intent android:action="io.github.chidc.diffeverything.SNAPSHOT" android:targetPackage="io.github.chidc.diffeverything" android:targetClass="io.github.chidc.diffeverything.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="text" android:enabled="true" android:icon="@drawable/shortcut_edit_note" android:shortcutShortLabel="@string/shortcut_text">
+        <intent android:action="io.github.chidc.diffeverything.TEXT" android:targetPackage="io.github.chidc.diffeverything" android:targetClass="io.github.chidc.diffeverything.MainActivity" />
+    </shortcut>
+</shortcuts>

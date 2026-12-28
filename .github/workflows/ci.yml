@@ -1,0 +1,38 @@
+name: Android checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Test release rules and prepare pinned engine
+        run: |
+          python3 tools/test_ci.py
+          python3 tools/sync_engine.py
+          python3 tools/check_engine.py --sources-only
+          cargo metadata --manifest-path engine/Cargo.toml --locked --no-deps --format-version 1 >/dev/null
+      - name: Test Android domain and report rendering
+        run: |
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" >/dev/null
+          ./gradlew --no-daemon --max-workers=3 -Dorg.gradle.jvmargs="-Xmx3456m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest :app:lintDebug
