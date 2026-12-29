@@ -1,13 +1,13 @@
 {
   "repo": "https://github.com/ChidcGithub/DiffEverything",
   "version": "2.0.2",
-  "revision": "4d49b9a3b1370a86c948c2decb42f7d19915e534",
+  "revision": "b9c8654482ca6692f3fbe9acc55ca5fabc305904",
   "codename": "Cyprus",
   "source": {
-    "Cargo.lock": "45c2c52b3085210e82fb9a521858730e117bfff0",
+    "Cargo.lock": "8d02a49ce5e04e8a1676b800dce2e812d43d3728",
     "Cargo.toml": "fe88c3e68cf4dbb28d310ad7f4ccd7b548c2c8e4",
     "LICENSE": "9463fc40eeed84fb4e7857745de14cb39b93c8d3",
-    "THIRD_PARTY_LICENSES.md": "868b44c7548322fa52514369e657a9ec84ab950c",
-    "crates": "245572d5c014c6f30a98c90633950dea88143197"
+    "THIRD_PARTY_LICENSES.md": "a161b1588c1ef538b821cd394350ac7cd6076d41",
+    "crates": "f4573ed98a03f7d06c3c829ca3d95faa1d09d681"
   }
 }
