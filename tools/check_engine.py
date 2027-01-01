@@ -65,14 +65,23 @@ def check_desktop(path, pin):
     require(git("rev-parse","HEAD") == pin["revision"], "Desktop checkout and engine/upstream.json point at different commits")
     require(not git("status","--porcelain","--untracked-files=no","--",*DIRS,*FILES),
             "Desktop engine has uncommitted edits. Check its changes before comparing releases.")
-    upstream = set(git("ls-files","-z","--",*DIRS,*FILES).strip("\0").split("\0"))
+    # An archive and a Windows checkout may use different line endings. Use
+    # Git's classification so extensionless licenses work and -text stays exact.
+    entries = git("ls-files","--eol","-z","--",*DIRS,*FILES).strip("\0").split("\0")
+    text_files = set()
+    upstream = set()
+    for entry in entries:
+        attrs, name = entry.split("\t",1)
+        upstream.add(name)
+        if attrs.startswith("i/lf ") and "attr/-text" not in attrs:
+            text_files.add(name)
     local = {f.relative_to(ENGINE).as_posix() for d in DIRS for f in (ENGINE/d).rglob("*") if f.is_file()} | set(FILES)
     missing = upstream - local
     extra = local - upstream
     require(not missing and extra == {MOBILE}, f"Unexpected source tree changes: missing={missing}, extra={extra}")
     def same(name):
         a,b = ((base / name).read_bytes() for base in (path,ENGINE))
-        return a == b or (name.endswith((".md",".rs",".toml",".lock",".json",".c",".h")) and
+        return a == b or (name in text_files and
                           a.replace(b"\r\n",b"\n") == b.replace(b"\r\n",b"\n"))
     edits = {name for name in upstream if not same(name)}
     require(not (edits-PORT), f"Unexpected changes outside the mobile adapters: {sorted(edits-PORT)}")

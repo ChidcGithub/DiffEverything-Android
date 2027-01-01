@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import ci
+import check_engine
 from check_engine import check_binary
 from sync_engine import update_tree
 from versioning import bump, choose, code
@@ -63,6 +64,40 @@ class EngineTests(unittest.TestCase):
                              {"same":"unchanged","edit":"new","added":"added"})
             self.assertEqual({p.name:p.read_text() for p in backup.iterdir()},
                              {"edit":"old","obsolete":"obsolete"})
+
+    def test_desktop_audit_respects_git_text_attributes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)/"desktop"
+            generated = Path(folder)/"engine"
+            repo.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git",*args],cwd=repo).decode().strip()
+            git("init","-q")
+            git("config","core.autocrlf","false")
+            (repo/".gitattributes").write_bytes(b"*.bin -text\n")
+            for name in (*check_engine.FILES,"fixtures/notes.txt","fixtures/data.bin"):
+                for base in (repo,generated):
+                    file = base/name
+                    file.parent.mkdir(parents=True,exist_ok=True)
+                    file.write_bytes(b"original\n")
+            git("add",".")
+            git("-c","user.name=Test","-c","user.email=fixture@example.test",
+                "-c","commit.gpgsign=false","commit","-qm","Fixture")
+            pin = {"revision":git("rev-parse","HEAD")}
+            mobile = generated/check_engine.MOBILE
+            mobile.parent.mkdir(parents=True)
+            mobile.touch()
+            with patch.object(check_engine,"ENGINE",generated):
+                (generated/"LICENSE").write_bytes(b"original\r\n")
+                (generated/"fixtures/notes.txt").write_bytes(b"original\r\n")
+                check_engine.check_desktop(repo,pin)
+                (generated/"fixtures/data.bin").write_bytes(b"original\r\n")
+                with self.assertRaisesRegex(SystemExit,"data.bin"):
+                    check_engine.check_desktop(repo,pin)
+                (generated/"fixtures/data.bin").write_bytes(b"original\n")
+                (generated/"LICENSE").write_bytes(b"changed\n")
+                with self.assertRaisesRegex(SystemExit,"LICENSE"):
+                    check_engine.check_desktop(repo,pin)
 
 class VersionTests(unittest.TestCase):
     def test_release_copy_uses_tagged_engine(self):
