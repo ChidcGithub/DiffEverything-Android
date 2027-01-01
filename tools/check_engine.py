@@ -8,6 +8,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engine"
+ABIS = {"x86_64": "x86_64-linux-android", "arm64-v8a": "aarch64-linux-android"}
+ELF_MACHINE = {"x86_64": 62, "arm64-v8a": 183}
 # Changes to these files are the Android adapters and their build configuration.
 PORT = {
     "Cargo.toml", "Cargo.lock", "crates/diff-cli/Cargo.toml", "crates/diff-cli/build.rs",
@@ -40,10 +42,22 @@ def metadata():
             "Android lock changed. Run tools/sync_engine.py first.")
     return pin
 
-def check_binary(data, pin, name):
+def check_binary(data, pin, abi):
+    require(abi in ABIS, f"Unsupported ABI: {abi}")
+    require(data[:6] == b"\x7fELF\x02\x01" and int.from_bytes(data[18:20], "little") == ELF_MACHINE[abi],
+            f"Unexpected ELF architecture for {abi}")
     version = f'{pin["version"]} ({pin["codename"]})'
-    require(version.encode() in data, f"Stale engine version in {name}")
-    require(pin["revision"][:12].encode() in data, f"Stale engine commit in {name}")
+    require(version.encode() in data, f"Stale engine version in {abi}, expected {version}")
+    # Match the dedicated Rust build ID, independent of how LLVM encodes the
+    # short commit used by --version. Verify the entire upstream revision.
+    rev = pin["revision"]
+    prefix = b"\0DiffEverything/Android/v1:"
+    expected = f'{ABIS[abi]}:{pin["version"]}:{rev[:12]}:{rev}'.encode()
+    start = data.find(prefix)
+    require(start >= 0, f"Missing Android engine build ID in {abi}. Rebuild with tools/native.py.")
+    start += len(prefix)
+    require(data.startswith(expected + b"\0", start),
+            f"Mismatched engine build ID in {abi}, expected {expected!r}, got {data[start:start+len(expected)]!r}")
 
 def check_desktop(path, pin):
     def git(*args):

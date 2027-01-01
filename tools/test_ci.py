@@ -9,9 +9,73 @@ import unittest
 from unittest.mock import patch
 
 import ci
+from check_engine import check_binary
+from sync_engine import update_tree
 from versioning import bump, choose, code
 
+class EngineTests(unittest.TestCase):
+    pin = {"version":"2.0.3", "revision":"0123456789abcdef"*2+"01234567", "codename":"Cyprus"}
+
+    def binary(self, target, machine, revision=None, short=None):
+        rev = revision or self.pin["revision"]
+        header = b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little")
+        # Simulate a commit which exists only as separate instructions in the
+        # version formatter. The Android build ID must be sufficient on its own.
+        display = b"2.0.3 (Cyprus)\x0001234567\xff89ab"
+        stamp = f"\0DiffEverything/Android/v1:{target}:2.0.3:{short or rev[:12]}:{rev}\0"
+        return header + display + stamp.encode()
+
+    def test_engine_build_id(self):
+        for abi,target,machine in (("arm64-v8a","aarch64-linux-android",183), ("x86_64","x86_64-linux-android",62)):
+            with self.subTest(abi=abi):
+                binary = self.binary(target,machine)
+                check_binary(binary,self.pin,abi)
+                bad_inputs = [
+                    self.binary(target,machine,revision=self.pin["revision"][:-1]+"0"),
+                    self.binary(target,machine,short="abcdef012345"),
+                    self.binary(target,0),
+                    self.binary("wrong-target",machine),
+                    binary.replace(b"2.0.3 (Cyprus)",b"2.0.2 (Cyprus)"),
+                    binary.replace(b":2.0.3:",b":2.0.2:"),
+                    binary.split(b"\0DiffEverything/Android/")[0]+self.pin["revision"].encode(),
+                    binary[:-1],
+                ]
+                for invalid in bad_inputs:
+                    self.assertRaises(SystemExit,check_binary,invalid,self.pin,abi)
+
+    def test_locked_directory_update_keeps_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, dest, backup = (Path(folder)/name for name in ("new","old","backup"))
+            for root in source,dest:
+                root.mkdir()
+                (root/"same").write_text("unchanged")
+                (root/"edit").write_text(root.name)
+            (source/"added").write_text("added")
+            (dest/"obsolete").write_text("obsolete")
+            rename = Path.rename
+            def locked(path, target):
+                if path == dest:
+                    raise PermissionError("directory open")
+                return rename(path,target)
+            with patch.object(Path,"rename",locked):
+                update_tree(source,dest,backup,{"same","edit","obsolete"},{"same","edit","added"})
+            self.assertEqual({p.name:p.read_text() for p in dest.iterdir()},
+                             {"same":"unchanged","edit":"new","added":"added"})
+            self.assertEqual({p.name:p.read_text() for p in backup.iterdir()},
+                             {"edit":"old","obsolete":"obsolete"})
+
 class VersionTests(unittest.TestCase):
+    def test_release_copy_uses_tagged_engine(self):
+        pin=EngineTests.pin
+        title,body=ci.release_text("1.0.4",pin)
+        self.assertIn("Android 1.0.4",title)
+        self.assertIn("Engine 2.0.3",title)
+        self.assertIn("/commit/"+pin["revision"],body)
+        self.assertIn("/blob/v1.0.4/signer-sha256.txt",body)
+        self.assertNotRegex(title+body, r"[\u4e00-\u9fff]")
+        for abi in ("arm64-v8a","x86_64","universal"):
+            self.assertIn(abi,body)
+
     def test_existing_installs(self):
         self.assertEqual([code(f"1.0.{n}") for n in range(4)],[1,2,3,4])
         self.assertLess(code("1.9.999"),code("1.10.0"))

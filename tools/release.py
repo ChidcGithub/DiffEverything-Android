@@ -60,7 +60,7 @@ def check_native(path,variant,detached=False):
             if not detached and not p.endswith("libandroidx.graphics.path.so"):
                 assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(content).digest(), p
             if p.endswith("/libdiff.so"):
-                check_binary(content, ENGINE, p)
+                check_binary(content, ENGINE, p.split("/")[1])
             assert content[:6] == b"\x7fELF\x02\x01",p
             start, = struct.unpack_from("<Q",content,32)
             stride,count = struct.unpack_from("<HH",content,54)

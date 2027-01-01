@@ -15,6 +15,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Keep one contiguous identity in the stripped PIE. The optimizer can split
+// the short commit printed by --version into several immediate operands.
+pub const BUILD_ID: &str = concat!(
+    "\0DiffEverything/Android/v1:",
+    env!("BUILD_TARGET"),
+    ":",
+    env!("CARGO_PKG_VERSION"),
+    ":",
+    env!("BUILD_COMMIT"),
+    ":",
+    env!("DE_ANDROID_UPSTREAM_REVISION"),
+    "\0",
+);
+
 pub fn prepare_exports(report: &mut DiffReport) -> Result<Option<PathBuf>> {
     let Some(dir) = env::var_os("DE_EXPORT_DIR").map(PathBuf::from) else {
         return Ok(None);

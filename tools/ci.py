@@ -39,6 +39,25 @@ def changed(tree,source):
 def releases():
     return json.loads(read("gh","release","list","--repo",REPO,"--limit","100","--json","tagName,isDraft"))
 
+def release_text(version, engine):
+    """Use the engine pinned by this release, even when main has moved on."""
+    rev = engine["revision"]
+    title = f"DiffEverything Android {version} · Engine {engine['version']}"
+    notes = (
+        f"Bundles [DiffEverything {engine['version']} ({engine['codename']})]({REMOTE}/commit/{rev}) "
+        f"at `{rev[:12]}`. Requires **64-bit Android 8.0 or later**.\n\n"
+        "### Choose an APK\n\n"
+        "- **arm64-v8a** for most Android phones and tablets.\n"
+        "- **x86_64** for Intel or AMD emulators and compatible devices.\n"
+        "- **universal** includes both architectures. Choose it if you are unsure.\n\n"
+        "Install over your existing copy to keep your snapshots and comparison history. "
+        "Check the APK against `SHA256SUMS.txt` and the signing certificate against "
+        f"[the published fingerprint](https://github.com/{REPO}/blob/v{version}/signer-sha256.txt).\n\n"
+        f"[User guide](https://github.com/{REPO}#readme) · "
+        f"[Build instructions](https://github.com/{REPO}/blob/main/docs/BUILD.md)\n"
+    )
+    return title, notes
+
 def plan():
     ref=os.environ["GITHUB_REF"]
     if ref.startswith("refs/tags/"):
@@ -155,18 +174,9 @@ def publish():
         run("git","tag",tag)
         run("git","push","--atomic","origin","HEAD:refs/heads/main","refs/tags/"+tag)
     engine = json.loads(read("git","show",tag+":engine/upstream.json"))
-    rev=engine["revision"]
-    notes=(
-        f"内置 [DiffEverything {engine['version']} · {engine['codename']}]({REMOTE}/commit/{rev})"
-        f"（\u0060{rev[:12]}\u0060）。支持 Android 8.0 及以上的 64 位设备。\n\n"
-        "- 大多数手机和平板请选择 **arm64-v8a**。\n"
-        "- Intel / AMD 模拟器请选择 **x86_64**，不确定架构时可用 **universal**。\n"
-        "- 直接覆盖安装可保留应用快照与历史。下载后可对照 SHA256SUMS.txt 和签名证书指纹。\n\n"
-        f"[使用说明与构建方法](https://github.com/{REPO}/blob/{tag}/README.md)"
-    )
+    title,notes=release_text(version,engine)
     notes_path=ROOT/"dist/release-notes.md"
     notes_path.write_text(notes,encoding="utf8")
-    title=f"DiffEverything Android {version} · 引擎 {engine['version']}"
     if not any(r["tagName"]==tag and r["isDraft"] for r in docs):
         run("gh","release","create",tag,"--repo",REPO,"--verify-tag","--draft","--title",title,"--notes-file",notes_path)
     run("gh","release","upload",tag,"--repo",REPO,*assets,"--clobber")

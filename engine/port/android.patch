@@ -33,13 +33,14 @@
  
      // Reproducible builds can pin the timestamp with SOURCE_DATE_EPOCH.
      let seconds = std::env::var("SOURCE_DATE_EPOCH")
-@@ -69,5 +70,9 @@
+@@ -69,5 +70,10 @@
          .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
          .filter(|commit| !commit.is_empty())
          .unwrap_or_else(|| "unknown".to_string());
 +    let commit = std::env::var("DE_ANDROID_UPSTREAM_REVISION")
 +        .ok()
-+        .filter(|s| s.len() == 12 && s.chars().all(|c| c.is_ascii_hexdigit()))
++        .filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()))
++        .map(|s| s[..12].to_owned())
 +        .unwrap_or(commit);
      println!("cargo:rustc-env=BUILD_COMMIT={commit}");
  }
@@ -91,7 +92,16 @@
  mod remote;
  mod support;
  mod tui;
-@@ -1157,8 +1159,8 @@
+@@ -814,6 +816,8 @@
+ }
+ 
+ fn main() {
++    #[cfg(target_os = "android")]
++    std::hint::black_box((mobile::BUILD_ID, diff_core::model::TOOL_VERSION));
+     install_panic_hook();
+     let code = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+         Ok(Ok(code)) => code,
+@@ -1157,8 +1161,8 @@
      let remote_temp = tempfile::TempDir::new()
          .context("failed to create temporary directory for remote inputs")?;
      let remote_auth = remote::RemoteAuth {
@@ -102,7 +112,7 @@
          sftp_known_hosts: cli.sftp_known_hosts.clone(),
      };
      let download = link::DownloadConfig {
-@@ -1716,6 +1718,10 @@
+@@ -1716,6 +1720,10 @@
                  .push("content filter applied; summary reflects the full comparison".to_string());
          }
      }
@@ -113,7 +123,7 @@
      if let DetailMode::Concise(limit) = cli.detail {
          // Concise mode drops equal lines between changes, which makes unified
          // hunk ranges non-contiguous. Unified output is a patch format, so it
-@@ -1772,6 +1778,10 @@
+@@ -1772,6 +1780,10 @@
          show_verdict,
          rich,
      };
@@ -124,7 +134,7 @@
  
      if cli.format == Format::Tui
          && !cli.summary_only
-@@ -1808,6 +1818,10 @@
+@@ -1808,6 +1820,10 @@
      };
      emit(&rendered, &cli.output)?;
      Ok(exit_code(&report))

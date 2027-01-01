@@ -5,14 +5,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from check_engine import metadata
+from check_engine import ABIS, check_binary, metadata
 
 ROOT = Path(__file__).resolve().parent.parent
 SDK = Path(os.environ.get("ANDROID_HOME", os.environ.get("ANDROID_SDK_ROOT", ROOT/"work/sdk")))
 NDK = Path(os.environ.get("ANDROID_NDK_HOME", SDK / "ndk" / "25.1.8937393"))
 HOST = {"win32": "windows-x86_64", "darwin": "darwin-x86_64", "linux": "linux-x86_64"}[sys.platform]
 BIN = NDK / "toolchains" / "llvm" / "prebuilt" / HOST / "bin"
-ABIS = {"x86_64": "x86_64-linux-android", "arm64-v8a": "aarch64-linux-android"}
 EXE = ".exe" if sys.platform == "win32" else ""
 TARGET_DIR = ROOT / "engine" / "target"
 
@@ -22,7 +21,7 @@ def build(abi, args):
     flags = "--target=" + triple + "26"
     env = os.environ.copy()
     source = metadata()
-    env["DE_ANDROID_UPSTREAM_REVISION"] = source["revision"][:12]
+    env["DE_ANDROID_UPSTREAM_REVISION"] = source["revision"]
     env["PATH"] = str(BIN) + os.pathsep + env["PATH"]
     env["CC_" + arch] = str(BIN / ("clang" + EXE))
     env["CXX_" + arch] = str(BIN / ("clang++" + EXE))
@@ -44,6 +43,7 @@ def build(abi, args):
         cmd.append("--offline")
     subprocess.run(cmd, cwd=ROOT / "engine", env=env, check=True)
     exe = TARGET_DIR / triple / "mobile" / "diff-everything"
+    check_binary(exe.read_bytes(), source, abi)
     dst = ROOT / "app" / "src" / "main" / "jniLibs" / abi / "libdiff.so"
     dst.parent.mkdir(exist_ok=True, parents=True)
     shutil.copyfile(exe, dst)

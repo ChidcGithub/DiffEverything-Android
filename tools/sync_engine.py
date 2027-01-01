@@ -49,6 +49,26 @@ def write_if_changed(source,target):
     target.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(source,target)
 
+def update_tree(source, dest, backup, existing, incoming):
+    """Preserve the old generated tree even if Windows holds a directory handle."""
+    try:
+        dest.rename(backup)
+    except PermissionError:
+        # A reader may prevent a directory rename while allowing file changes.
+        # Back up every changed or obsolete file before installing replacements.
+        for rel in sorted(existing):
+            old = dest / rel
+            if rel in incoming and same(source / rel, old):
+                continue
+            require(old.resolve().is_relative_to(dest.resolve()), f"Unexpected file {old}")
+            saved = backup / rel
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(saved)
+        for rel in sorted(incoming):
+            write_if_changed(source / rel, dest / rel)
+        return
+    shutil.copytree(source, dest)
+
 def prepare(repo,rev,root,refresh):
     archive = root / "desktop.zip"
     subprocess.run(["git","-C",repo,"archive","--format=zip","-o",archive,rev,"--",*FILES,*DIRS],check=True)
@@ -116,7 +136,8 @@ def main():
                         continue
                     backup=Path(tempfile.mkdtemp(prefix="previous-engine-",dir=WORK))
                     require(dest.resolve().parent==ENGINE.resolve(),f"Unexpected path {dest}")
-                    dest.rename(backup/name)
+                    update_tree(stage/name,dest,backup/name,existing,incoming)
+                    continue
                 # A scanner may hold handles on the just-extracted Android fixtures
                 # on Windows. Copy into the new tree instead of renaming across it.
                 shutil.copytree(stage/name,dest)
